@@ -4,9 +4,9 @@
 NBA Live 04 VIV / FSH batch extractor
 - BIGF/BIGH VIV archives, including nested archives
 - Extracts FSH files without modifying their bytes
-- Converts supported ShpF DXT1/DXT3 textures to 32-bit BMP
-- SHPI FSH files are preserved and reported as unsupported for BMP conversion
-  until their individual chunk/pixel formats are positively identified.
+- Converts supported ShpF and classic SHPI DXT1/DXT3 textures to 32-bit BMP
+- SHPI image blocks are bounded by their declared block size; mipmaps and
+  trailing binary attachments are not mixed into the base-level BMP.
 Python standard library only.
 """
 from __future__ import annotations
@@ -125,11 +125,76 @@ def write_bmp(path: Path, width: int, height: int, rgba: bytes):
                 row[d:d+4] = bytes((b,g,r,a))
             f.write(row)
 
+def parse_shpi_to_bmps(fsh_data: bytes, stem: str, out_dir: Path):
+    """Decode classic SHPI entries (little-endian directory + 16-byte image headers)."""
+    if len(fsh_data) < 16 or fsh_data[:4] != b"SHPI":
+        raise ValueError("SHPI 헤더가 아닙니다.")
+    declared_size = struct.unpack_from("<I", fsh_data, 4)[0]
+    count = struct.unpack_from("<I", fsh_data, 8)[0]
+    file_limit = declared_size if 16 <= declared_size <= len(fsh_data) else len(fsh_data)
+    if declared_size > len(fsh_data):
+        raise ValueError(f"SHPI 선언 크기가 실제 파일보다 큽니다: {declared_size}")
+    if count > 4096 or 16 + count * 8 > file_limit:
+        raise ValueError(f"SHPI 디렉터리 크기/항목 수가 비정상입니다: {count}")
+    entries = []
+    pos = 16
+    for _ in range(count):
+        tag = fsh_data[pos:pos+4].decode("latin-1", errors="replace").rstrip("\\0 ") or "unnamed"
+        off = struct.unpack_from("<I", fsh_data, pos+4)[0]
+        pos += 8
+        if off < 16 + count * 8 or off + 16 > file_limit:
+            raise ValueError(f"SHPI 항목 오프셋 오류: {tag} ({off})")
+        entries.append({"tag": tag, "off": off})
+    entries.sort(key=lambda e: e["off"])
+    converted = []
+    for i, entry in enumerate(entries):
+        off = entry["off"]
+        next_off = entries[i+1]["off"] if i+1 < len(entries) else file_limit
+        if next_off <= off or off + 16 > next_off:
+            raise ValueError(f"SHPI 항목 경계 오류: {entry['tag']}")
+        record_id = fsh_data[off]
+        image_type = record_id & 0x7F
+        block_size = int.from_bytes(fsh_data[off+1:off+4], "little")
+        width, height = struct.unpack_from("<HH", fsh_data, off+4)
+        mip_count = struct.unpack_from("<H", fsh_data, off+14)[0] >> 12
+        if image_type not in (0x60, 0x61):
+            continue
+        if record_id & 0x80:
+            raise ValueError(f"{entry['tag']}: 압축 플래그가 있는 SHPI 항목은 별도 압축 해제가 필요합니다.")
+        if not (1 <= width <= 4096 and 1 <= height <= 4096 and mip_count <= 15):
+            raise ValueError(f"비정상 SHPI 이미지 정보: {entry['tag']} {width}x{height}, mip={mip_count}")
+        block_end = off + block_size if block_size else next_off
+        if block_size and (block_size < 16 or block_end > next_off or block_end > file_limit):
+            raise ValueError(f"SHPI 이미지 블록 크기 오류: {entry['tag']} (size={block_size})")
+        data_start = off + 16
+        data_end = block_end
+        fmt = 96 if image_type == 0x60 else 97
+        block_bytes = 8 if fmt == 96 else 16
+        level_sizes, w, h = [], width, height
+        for _ in range(mip_count + 1):
+            level_sizes.append(((w + 3)//4) * ((h + 3)//4) * block_bytes)
+            w, h = max(1, w//2), max(1, h//2)
+        required = sum(level_sizes)
+        available = data_end - data_start
+        if required > available:
+            raise ValueError(
+                f"{entry['tag']}: DXT 데이터가 잘렸습니다 (필요 {required}, 블록 내 {available})"
+            )
+        pixels = decode_dxt_level(
+            fsh_data[data_start:data_start+level_sizes[0]], width, height, fmt
+        )
+        filename = safe_name(f"{stem}_{entry['tag']}_{width}x{height}.bmp")
+        write_bmp(out_dir/filename, width, height, pixels)
+        converted.append(filename)
+    if not converted:
+        raise ValueError("SHPI 안에서 지원하는 DXT1(0x60)/DXT3(0x61) 이미지를 찾지 못했습니다.")
+    return converted
+
 def parse_shpf_to_bmps(fsh_data: bytes, stem: str, out_dir: Path):
+    if fsh_data[:4] == b"SHPI":
+        return parse_shpi_to_bmps(fsh_data, stem, out_dir)
     if fsh_data[:4] != b"ShpF":
-        if fsh_data[:4] == b"SHPI":
-            raise ValueError("SHPI 형식: 원본 FSH는 추출했지만 BMP 변환 포맷은 아직 판별되지 않았습니다.")
-        raise ValueError("지원하는 ShpF 헤더가 아닙니다.")
+        raise ValueError("지원하는 ShpF/SHPI 헤더가 아닙니다.")
     if len(fsh_data) < 16:
         raise ValueError("ShpF 헤더가 너무 짧습니다.")
     declared_size = struct.unpack_from("<I", fsh_data, 4)[0]
@@ -302,7 +367,7 @@ class App:
                 except Exception as ex:
                     totals["errors"] += 1
                     self.log_msg(f"[오류] {path}: {ex}")
-            report = ["NBA Live 04 VIV/FSH 추출 결과", f"VIV 처리: {totals['viv']}", f"FSH 추출: {totals['fsh']}", f"BMP 변환: {totals['bmp']}", f"오류: {totals['errors']}", "", "참고: SHPI 형식은 FSH 원본만 보존하며 BMP 변환은 포맷 판별 전까지 건너뜁니다."]
+            report = ["NBA Live 04 VIV/FSH 추출 결과", f"VIV 처리: {totals['viv']}", f"FSH 추출: {totals['fsh']}", f"BMP 변환: {totals['bmp']}", f"오류: {totals['errors']}", "", "참고: SHPI는 DXT1/DXT3 항목만 BMP로 변환하며, 지원하지 않는 형식/압축 항목은 로그에 표시합니다."]
             (dest/"추출_결과.txt").write_text("\n".join(report), encoding="utf-8")
             self.q.put(("done", totals))
         except Exception as ex:
