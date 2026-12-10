@@ -1,0 +1,98 @@
+# -*- coding: utf-8 -*-
+"""
+NBA Live 04 얼굴 텍스처 → 06 배치로 옮기기 (시험 버전)
+1단계: 04 얼굴을 눈 2점+입 1점으로 06 평균 위치에 맞춰 변환하고, 06 바탕에 부드럽게 합성 (04 원래 피부색 유지,
+       06 바탕의 피부(귀·목)는 04 얼굴 피부색으로 옮겨 이음선 제거)
+2단계: 합성 결과 전체의 톤을 일괄 조정 (기본: 세트 중앙값 방향으로 약하게, 밝기·채도 이동량 상한 있음)
+입력: 04 BMP 폴더(이름_bhed_*.bmp), 06 BMP 폴더(이름_texture0_head_*.bmp), 04 측정 CSV(REV2), 06 평균 위치(기본값 내장)
+사용: python NBA04to06_얼굴이식_시험.py --bmp04 폴더 --bmp06 폴더 --csv04 측정결과.csv --out 출력폴더 [--tone-l 0.3 --tone-c 0.3 --max-l 12 --max-c 6]
+"""
+import os, sys, csv, glob, argparse
+import numpy as np, cv2
+from PIL import Image
+
+STD06 = dict(le=(0.373, 0.398), re=(0.622, 0.398), mo=(0.496, 0.606))   # 06 측정 평균 (이미지 크기 대비)
+STRIP_Y = 0.875      # 이 아래는 눈·입술·이빨 조각 줄이라 색을 건드리지 않음
+
+def load(p, S):
+    return np.asarray(Image.open(p).convert("RGB").resize((S, S), Image.LANCZOS)).copy()
+
+def lab(i): return cv2.cvtColor(i, cv2.COLOR_RGB2LAB).astype(np.float32)
+def rgb(l): return cv2.cvtColor(np.clip(l, 0, 255).astype(np.uint8), cv2.COLOR_LAB2RGB)
+
+def skin_mask(img, S):
+    ycc = cv2.cvtColor(img, cv2.COLOR_RGB2YCrCb); y, cr, cb = ycc[..., 0], ycc[..., 1], ycc[..., 2]
+    m = ((cr > 130) & (cr < 175) & (cb > 75) & (cb < 128) & (y > 45)).astype(np.float32)
+    m[int(STRIP_Y * S):, :] = 0
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    return cv2.GaussianBlur(m, (0, 0), 0.006 * S)
+
+def wmean(l, w):
+    w = w[..., None]; return (l * w).sum((0, 1)) / (w.sum() + 1e-6)
+
+def face_mask(S):
+    m = np.zeros((S, S), np.float32)
+    cv2.ellipse(m, (int(.5 * S), int(.50 * S)), (int(.27 * S), int(.31 * S)), 0, 0, 360, 1, -1)
+    m = cv2.GaussianBlur(m, (0, 0), 0.035 * S)
+    low = np.zeros_like(m); low[int(.66 * S):, :] = 1
+    m2 = cv2.GaussianBlur(m, (0, 0), 0.07 * S)           # 턱 쪽은 더 크게 번지게
+    return np.clip(np.where(low > 0, np.minimum(m, m2), m), 0, 1)
+
+def pts_from_row(r, S):
+    g = lambda k: float(r[k]) * S
+    return np.float32([[g("img_left_eye_x"), g("img_left_eye_y")], [g("img_right_eye_x"), g("img_right_eye_y")],
+                       [g("img_mouth_x"), g("img_mouth_y")]])
+
+def compose(img4, base06, row, S):
+    src = pts_from_row(row, S); dst = np.float32([[STD06[k][0] * S, STD06[k][1] * S] for k in ("le", "re", "mo")])
+    M = cv2.getAffineTransform(src, dst)
+    w = cv2.warpAffine(img4, M, (S, S), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+    m = face_mask(S)
+    fmean = wmean(lab(w), skin_mask(w, S) * (m > 0.9))
+    sm = skin_mask(base06, S); l = lab(base06)
+    c = sm.copy(); c[:int(.30 * S)] = 0; c[int(.80 * S):] = 0; c[:, :int(.30 * S)] = 0; c[:, int(.70 * S):] = 0   # 얼굴 중앙부에서 바탕 피부색 기준 잡기
+    mb = wmean(l, c if c.sum() > 50 else sm)
+    # 기준 피부색과 색(a,b)이 비슷한 픽셀만 옮긴다: 회색 머리카락·배경이 피부로 잘못 잡혀 색이 번지는 것을 막음
+    dab = np.sqrt((l[..., 1] - mb[1]) ** 2 + (l[..., 2] - mb[2]) ** 2)
+    sm = sm * np.exp(-(dab ** 2) / (2 * 9.0 ** 2)).astype(np.float32)
+    rb = rgb(l + (fmean - mb) * sm[..., None])
+    out = (w * m[..., None] + rb * (1 - m[..., None])).astype(np.uint8)
+    return out, fmean
+
+def tone(img, target, sl, sc, max_l, max_c, S):
+    sm = skin_mask(img, S); l = lab(img); cur = wmean(l, sm); d = target - cur
+    d = np.array([np.clip(d[0] * sl, -max_l, max_l), np.clip(d[1] * sc, -max_c, max_c), np.clip(d[2] * sc, -max_c, max_c)], np.float32)
+    return rgb(l + d * sm[..., None]), d
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bmp04", required=True); ap.add_argument("--bmp06", required=True); ap.add_argument("--csv04", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--tone-l", type=float, default=0.3); ap.add_argument("--tone-c", type=float, default=0.3)
+    ap.add_argument("--max-l", type=float, default=12.0); ap.add_argument("--max-c", type=float, default=6.0)
+    ap.add_argument("--only", nargs="*", default=None, help="이 이름들만 처리")
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    rows = {r["file"].split("_bhed")[0].lower(): r for r in csv.DictReader(open(a.csv04, encoding="utf-8-sig"))}
+    f4 = {os.path.basename(f).split("_bhed")[0].lower(): f for f in glob.glob(os.path.join(a.bmp04, "*.bmp"))}
+    f6 = {os.path.basename(f).split("_texture0")[0].lower(): f for f in glob.glob(os.path.join(a.bmp06, "*.bmp"))}
+    names = sorted(set(f4) & set(f6) & set(rows))
+    if a.only: names = [n for n in names if n in a.only]
+    res = []
+    for n in names:
+        S = Image.open(f6[n]).size[0]                                  # 06 바탕 크기에 맞춤
+        base = load(f6[n], S); img4 = load(f4[n], S)
+        q = "측정" if rows[n]["eyes_source"] == "측정" and rows[n]["mouth_source"] == "측정" else "추정포함"
+        out, fm = compose(img4, base, rows[n], S); res.append((n, S, base, img4, out, fm, q))
+    target = np.median(np.array([r[5] for r in res]), axis=0)
+    rep = [["name", "size", "04_landmark_quality", "face_L", "face_a", "face_b", "tone_dL", "tone_da", "tone_db"]]
+    for n, S, base, img4, out, fm, q in res:
+        t, d = tone(out, target, a.tone_l, a.tone_c, a.max_l, a.max_c, S)
+        Image.fromarray(t).save(os.path.join(a.out, f"{n}_06배치_톤조정.bmp")); Image.fromarray(out).save(os.path.join(a.out, f"{n}_06배치_원래색.bmp"))
+        rep.append([n, S, q] + [f"{v:.1f}" for v in fm] + [f"{v:.1f}" for v in d])
+    with open(os.path.join(a.out, "이식_보고.csv"), "w", newline="", encoding="utf-8-sig") as f: csv.writer(f).writerows(rep)
+    print("처리", len(res), "쌍 / 일괄 톤 목표 Lab", target.round(1), "/ 04 점 '측정' 쌍", sum(1 for r in res if r[6] == "측정"))
+    return res
+
+if __name__ == "__main__":
+    main()
