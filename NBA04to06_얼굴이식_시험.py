@@ -74,7 +74,7 @@ def refine_x(w, base06, S, max_shift=0.05, scale_rng=(1.0, 1.0)):
     M = np.float32([[sx, 0, tx + (1 - sx) * 0], [0, 1, 0]])
     return cv2.warpAffine(w, M, (S, S), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT), (sx, tx / S, "보정")
 
-def compose(img4, base06, row, S, detail=0.0, refine=False, fscale=1.0):
+def compose(img4, base06, row, S, detail=0.0, refine=False, fscale=1.0, dx=0.0, dy=0.0):
     src = pts_from_row(row, S); dst = np.float32([[STD06[k][0] * S, STD06[k][1] * S] for k in ("le", "re", "mo")])
     M = cv2.getAffineTransform(src, dst)
     w = cv2.warpAffine(img4, M, (S, S), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
@@ -84,6 +84,9 @@ def compose(img4, base06, row, S, detail=0.0, refine=False, fscale=1.0):
         c = 0.5 * S; Ms = np.float32([[fscale, 0, c - fscale * c], [0, fscale, c - fscale * c]])
         w = cv2.warpAffine(w, Ms, (S, S), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
     if refine: w, LAST_REFINE = refine_x(w, base06, S)
+    if dx or dy:        # 사람이 정한 위치 이동(256 기준 픽셀, +는 오른쪽/아래). 자동 보정 뒤에 더한다
+        Mt = np.float32([[1, 0, dx * S / 256], [0, 1, dy * S / 256]])
+        w = cv2.warpAffine(w, Mt, (S, S), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
     m = face_mask(S)
     wsk = skin_mask(w, S)
     fmean = wmean(lab(w), wsk * (m > 0.9))
@@ -119,6 +122,8 @@ def main():
     ap.add_argument("--target06", action="store_true", help="톤 목표를 04 세트 중앙값이 아니라 06 얼굴 전체의 중앙 피부색으로 한다")
     ap.add_argument("--refine", action="store_true", help="윤곽(피부 좌우 끝) 기준 가로 위치 자동보정(크기는 건드리지 않음)")
     ap.add_argument("--scale", nargs="*", default=[], help="선수별 얼굴 크기 배율 예: kwjunho=1.06 kichulg=1.08 (1보다 크면 확대)")
+    ap.add_argument("--shift", nargs="*", default=[], help="선수별 위치 이동(256 기준 px) 예: kwjunho=-3,2 (오른쪽 +, 아래 +)")
+    ap.add_argument("--adjust", default=None, help="보정표 CSV: 이름,크기,가로,세로 (빈 칸은 기본값). 위 옵션보다 우선")
     ap.add_argument("--scale-all", type=float, default=1.0, help="모든 선수에 같은 얼굴 크기 배율")
     ap.add_argument("--only", nargs="*", default=None, help="이 이름들만 처리")
     a = ap.parse_args()
@@ -129,12 +134,19 @@ def main():
     names = sorted(set(f4) & set(f6) & set(rows))
     if a.only: names = [n for n in names if n in a.only]
     sc = {k.lower(): float(v) for k, v in (t.split('=') for t in a.scale)}
+    sh = {k.lower(): tuple(float(x) for x in v.split(',')) for k, v in (t.split('=') for t in a.shift)}
+    if a.adjust:
+        for r in csv.DictReader(open(a.adjust, encoding='utf-8-sig')):
+            k = (r.get('이름') or '').strip().lower()
+            if not k: continue
+            if (r.get('크기') or '').strip(): sc[k] = float(r['크기'])
+            if (r.get('가로') or '').strip() or (r.get('세로') or '').strip(): sh[k] = (float(r.get('가로') or 0), float(r.get('세로') or 0))
     res = []
     for n in names:
         S = Image.open(f6[n]).size[0]                                  # 06 바탕 크기에 맞춤
         base = load(f6[n], S); img4 = load(f4[n], S)
         q = "측정" if rows[n]["eyes_source"] == "측정" and rows[n]["mouth_source"] == "측정" else "추정포함"
-        out, fm = compose(img4, base, rows[n], S, a.detail, a.refine, sc.get(n, a.scale_all)); res.append((n, S, base, img4, out, fm, q)); print(f"  {n}: 윤곽보정 배율 {LAST_REFINE[0]:.3f} 이동 {LAST_REFINE[1]:+.3f} ({LAST_REFINE[2]})")
+        out, fm = compose(img4, base, rows[n], S, a.detail, a.refine, sc.get(n, a.scale_all), *sh.get(n, (0.0, 0.0))); res.append((n, S, base, img4, out, fm, q)); print(f"  {n}: 윤곽보정 배율 {LAST_REFINE[0]:.3f} 이동 {LAST_REFINE[1]:+.3f} ({LAST_REFINE[2]})")
     target = np.median(np.array([r[5] for r in res]), axis=0)
     if a.target06:      # 06 전체 얼굴(이름 대응과 무관하게 06 폴더 전체)의 얼굴 중앙부 피부 평균색의 중앙값
         t6 = []
