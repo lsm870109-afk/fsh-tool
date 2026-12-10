@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk, ImageDraw
 import cv2
+import numpy as np
 
 APP_TITLE = "NBA Live 얼굴 텍스처 자동측정 도구"
 IMAGE_EXTS = (".bmp", ".png", ".jpg", ".jpeg", ".tif", ".tiff")
@@ -29,11 +30,13 @@ def center(box):
 
 
 def detect_features(image_path, face_cascade, eye_cascade, nose_cascade, mouth_cascade):
+    # OpenCV imread는 일부 BMP 인코딩/경로에서 빈 이미지를 반환할 수 있어
+    # Pillow로 먼저 읽은 뒤 NumPy 배열을 OpenCV에 전달한다.
     pil = Image.open(image_path).convert("RGB")
-    rgb = pil.copy()
-    gray = cv2.cvtColor(cv2.imread(image_path), cv2.COLOR_BGR2GRAY)
-    if gray is None:
-        raise ValueError("이미지를 읽을 수 없습니다.")
+    rgb = np.asarray(pil).copy()
+    if rgb.size == 0:
+        raise ValueError("이미지 데이터가 비어 있습니다.")
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     h, w = gray.shape[:2]
     gray = cv2.equalizeHist(gray)
     faces = face_cascade.detectMultiScale(gray, 1.1, 4, minSize=(max(40, w // 10), max(40, h // 10)))
@@ -178,8 +181,10 @@ class FaceMeasureApp:
 
     def detect_without_nose(self, path, face_cascade, eye_cascade, mouth_cascade):
         pil = Image.open(path).convert("RGB")
-        arr = cv2.imread(path)
-        gray = cv2.equalizeHist(cv2.cvtColor(arr, cv2.COLOR_BGR2GRAY))
+        arr = np.asarray(pil).copy()
+        if arr.size == 0:
+            raise ValueError("이미지 데이터가 비어 있습니다.")
+        gray = cv2.equalizeHist(cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY))
         h,w = gray.shape[:2]
         faces = face_cascade.detectMultiScale(gray, 1.1, 4, minSize=(max(40,w//10),max(40,h//10)))
         if not len(faces):
