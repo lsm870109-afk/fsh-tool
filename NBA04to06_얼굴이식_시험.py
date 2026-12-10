@@ -53,10 +53,34 @@ def hair_mask06(base, S):
     h = cv2.morphologyEx(h, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     return cv2.GaussianBlur(h, (0, 0), 0.004 * S)
 
-def compose(img4, base06, row, S, detail=0.0):
+def skin_extent(img, S):
+    """눈~입 높이(y 0.40~0.62) 줄마다 피부의 좌·우 끝(귀 포함)을 재서 중앙값. 얼굴 좌우 폭과 쏠림을 보는 용도."""
+    sm = skin_mask(img, S) > 0.5
+    L, R = [], []
+    for y in range(int(.40 * S), int(.62 * S)):
+        xs = np.where(sm[y])[0]
+        if len(xs) > 0.25 * S: L.append(xs[0]); R.append(xs[-1])
+    if len(L) < 8: return None
+    return float(np.median(L)) / S, float(np.median(R)) / S
+
+def refine_x(w, base06, S, max_shift=0.05, scale_rng=(0.92, 1.08)):
+    """윤곽 자동보정: 합성될 04 얼굴(w)의 피부 좌우 끝을 06 바탕의 좌우 끝에 맞추도록 가로 이동·배율을 더한다(상한 있음).
+    측정이 불안정하면(끝을 못 잡으면) 아무것도 하지 않는다."""
+    e4, e6 = skin_extent(w, S), skin_extent(base06, S)
+    if e4 is None or e6 is None: return w, (1.0, 0.0, "윤곽 못 잡음")
+    c4, w4 = (e4[0] + e4[1]) / 2, e4[1] - e4[0]; c6, w6 = (e6[0] + e6[1]) / 2, e6[1] - e6[0]
+    if w4 < 0.3 or w6 < 0.3: return w, (1.0, 0.0, "윤곽 폭 이상")
+    sx = float(np.clip(w6 / w4, *scale_rng)); tx = float(np.clip(c6 - sx * c4, -max_shift, max_shift)) * S
+    M = np.float32([[sx, 0, tx + (1 - sx) * 0], [0, 1, 0]])
+    return cv2.warpAffine(w, M, (S, S), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT), (sx, tx / S, "보정")
+
+def compose(img4, base06, row, S, detail=0.0, refine=False):
     src = pts_from_row(row, S); dst = np.float32([[STD06[k][0] * S, STD06[k][1] * S] for k in ("le", "re", "mo")])
     M = cv2.getAffineTransform(src, dst)
     w = cv2.warpAffine(img4, M, (S, S), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
+    global LAST_REFINE
+    LAST_REFINE = (1.0, 0.0, "꺼짐")
+    if refine: w, LAST_REFINE = refine_x(w, base06, S)
     m = face_mask(S)
     wsk = skin_mask(w, S)
     fmean = wmean(lab(w), wsk * (m > 0.9))
@@ -90,6 +114,7 @@ def main():
     ap.add_argument("--tone-l", type=float, default=0.3); ap.add_argument("--tone-c", type=float, default=0.3)
     ap.add_argument("--max-l", type=float, default=12.0); ap.add_argument("--max-c", type=float, default=6.0)
     ap.add_argument("--target06", action="store_true", help="톤 목표를 04 세트 중앙값이 아니라 06 얼굴 전체의 중앙 피부색으로 한다")
+    ap.add_argument("--refine", action="store_true", help="윤곽(피부 좌우 끝) 기준 가로 자동보정")
     ap.add_argument("--only", nargs="*", default=None, help="이 이름들만 처리")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -103,7 +128,7 @@ def main():
         S = Image.open(f6[n]).size[0]                                  # 06 바탕 크기에 맞춤
         base = load(f6[n], S); img4 = load(f4[n], S)
         q = "측정" if rows[n]["eyes_source"] == "측정" and rows[n]["mouth_source"] == "측정" else "추정포함"
-        out, fm = compose(img4, base, rows[n], S, a.detail); res.append((n, S, base, img4, out, fm, q))
+        out, fm = compose(img4, base, rows[n], S, a.detail, a.refine); res.append((n, S, base, img4, out, fm, q)); print(f"  {n}: 윤곽보정 배율 {LAST_REFINE[0]:.3f} 이동 {LAST_REFINE[1]:+.3f} ({LAST_REFINE[2]})")
     target = np.median(np.array([r[5] for r in res]), axis=0)
     if a.target06:      # 06 전체 얼굴(이름 대응과 무관하게 06 폴더 전체)의 얼굴 중앙부 피부 평균색의 중앙값
         t6 = []
