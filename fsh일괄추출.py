@@ -139,7 +139,7 @@ def parse_shpi_to_bmps(fsh_data: bytes, stem: str, out_dir: Path):
     entries = []
     pos = 16
     for _ in range(count):
-        tag = fsh_data[pos:pos+4].decode("latin-1", errors="replace").rstrip("\\0 ") or "unnamed"
+        tag = fsh_data[pos:pos+4].decode("latin-1", errors="replace").rstrip("\0 ") or "unnamed"
         off = struct.unpack_from("<I", fsh_data, pos+4)[0]
         pos += 8
         if off < 16 + count * 8 or off + 16 > file_limit:
