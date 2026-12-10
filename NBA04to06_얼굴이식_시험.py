@@ -12,6 +12,7 @@ import numpy as np, cv2
 from PIL import Image
 
 STD06 = dict(le=(0.373, 0.398), re=(0.622, 0.398), mo=(0.496, 0.606))   # 06 측정 평균 (이미지 크기 대비)
+FOREHEAD_Y0, FOREHEAD_Y1 = 0.29, 0.33   # 이 구간에서 06 이마 → 04 얼굴로 전환 (이미지 높이 대비)
 STRIP_Y = 0.875      # 이 아래는 눈·입술·이빨 조각 줄이라 색을 건드리지 않음
 
 def load(p, S):
@@ -43,20 +44,37 @@ def pts_from_row(r, S):
     return np.float32([[g("img_left_eye_x"), g("img_left_eye_y")], [g("img_right_eye_x"), g("img_right_eye_y")],
                        [g("img_mouth_x"), g("img_mouth_y")]])
 
-def compose(img4, base06, row, S):
+def hair_mask06(base, S):
+    """06 바탕에서 머리카락(어둡고 피부색이 아닌 부분)을 잡는다. 이마선은 06 기준으로 쓰기 위함."""
+    g = cv2.cvtColor(base, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    sk = skin_mask(base, S)
+    h = ((g < 70) & (sk < 0.5)).astype(np.float32)
+    h[int(.42 * S):, :] = 0                       # 이마 부분(눈높이 위쪽)만 대상
+    h = cv2.morphologyEx(h, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    return cv2.GaussianBlur(h, (0, 0), 0.004 * S)
+
+def compose(img4, base06, row, S, detail=0.0):
     src = pts_from_row(row, S); dst = np.float32([[STD06[k][0] * S, STD06[k][1] * S] for k in ("le", "re", "mo")])
     M = cv2.getAffineTransform(src, dst)
     w = cv2.warpAffine(img4, M, (S, S), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
     m = face_mask(S)
-    fmean = wmean(lab(w), skin_mask(w, S) * (m > 0.9))
+    wsk = skin_mask(w, S)
+    fmean = wmean(lab(w), wsk * (m > 0.9))
     sm = skin_mask(base06, S); l = lab(base06)
-    c = sm.copy(); c[:int(.30 * S)] = 0; c[int(.80 * S):] = 0; c[:, :int(.30 * S)] = 0; c[:, int(.70 * S):] = 0   # 얼굴 중앙부에서 바탕 피부색 기준 잡기
+    c = sm.copy(); c[:int(.30 * S)] = 0; c[int(.80 * S):] = 0; c[:, :int(.30 * S)] = 0; c[:, int(.70 * S):] = 0
     mb = wmean(l, c if c.sum() > 50 else sm)
-    # 기준 피부색과 색(a,b)이 비슷한 픽셀만 옮긴다: 회색 머리카락·배경이 피부로 잘못 잡혀 색이 번지는 것을 막음
     dab = np.sqrt((l[..., 1] - mb[1]) ** 2 + (l[..., 2] - mb[2]) ** 2)
     sm = sm * np.exp(-(dab ** 2) / (2 * 9.0 ** 2)).astype(np.float32)
     rb = rgb(l + (fmean - mb) * sm[..., None])
-    out = (w * m[..., None] + rb * (1 - m[..., None])).astype(np.uint8)
+    # 이마선은 06 기준: 눈썹 위쪽(이마·머리선)은 06 바탕을 그대로 쓰고(피부색만 04에 맞춤), 눈썹부터 아래만 04 얼굴을 합성한다.
+    yy = (np.arange(S, dtype=np.float32) / S)[:, None]
+    ramp = np.clip((yy - FOREHEAD_Y0) / (FOREHEAD_Y1 - FOREHEAD_Y0), 0, 1)
+    m2 = m * ramp
+    out = (w * m2[..., None] + rb * (1 - m2[..., None])).astype(np.uint8)
+    if detail > 0:      # 04 특유의 매끈함을 줄이는 약한 선명도 보정 (얼굴 부분만)
+        bl = cv2.GaussianBlur(out, (0, 0), 1.2)
+        sharp = np.clip(out.astype(np.float32) + detail * (out.astype(np.float32) - bl), 0, 255)
+        out = (sharp * m2[..., None] + out * (1 - m2[..., None])).astype(np.uint8)
     return out, fmean
 
 def tone(img, target, sl, sc, max_l, max_c, S):
@@ -66,6 +84,7 @@ def tone(img, target, sl, sc, max_l, max_c, S):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--detail", type=float, default=0.0, help="얼굴 선명도 보정 세기 (0=없음, 0.6~1.0 권장)")
     ap.add_argument("--bmp04", required=True); ap.add_argument("--bmp06", required=True); ap.add_argument("--csv04", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--tone-l", type=float, default=0.3); ap.add_argument("--tone-c", type=float, default=0.3)
@@ -83,7 +102,7 @@ def main():
         S = Image.open(f6[n]).size[0]                                  # 06 바탕 크기에 맞춤
         base = load(f6[n], S); img4 = load(f4[n], S)
         q = "측정" if rows[n]["eyes_source"] == "측정" and rows[n]["mouth_source"] == "측정" else "추정포함"
-        out, fm = compose(img4, base, rows[n], S); res.append((n, S, base, img4, out, fm, q))
+        out, fm = compose(img4, base, rows[n], S, a.detail); res.append((n, S, base, img4, out, fm, q))
     target = np.median(np.array([r[5] for r in res]), axis=0)
     rep = [["name", "size", "04_landmark_quality", "face_L", "face_a", "face_b", "tone_dL", "tone_da", "tone_db"]]
     for n, S, base, img4, out, fm, q in res:
