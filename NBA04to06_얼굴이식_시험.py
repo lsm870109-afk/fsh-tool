@@ -89,6 +89,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--tone-l", type=float, default=0.3); ap.add_argument("--tone-c", type=float, default=0.3)
     ap.add_argument("--max-l", type=float, default=12.0); ap.add_argument("--max-c", type=float, default=6.0)
+    ap.add_argument("--target06", action="store_true", help="톤 목표를 04 세트 중앙값이 아니라 06 얼굴 전체의 중앙 피부색으로 한다")
     ap.add_argument("--only", nargs="*", default=None, help="이 이름들만 처리")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -104,6 +105,13 @@ def main():
         q = "측정" if rows[n]["eyes_source"] == "측정" and rows[n]["mouth_source"] == "측정" else "추정포함"
         out, fm = compose(img4, base, rows[n], S, a.detail); res.append((n, S, base, img4, out, fm, q))
     target = np.median(np.array([r[5] for r in res]), axis=0)
+    if a.target06:      # 06 전체 얼굴(이름 대응과 무관하게 06 폴더 전체)의 얼굴 중앙부 피부 평균색의 중앙값
+        t6 = []
+        for p6 in f6.values():
+            im = load(p6, 256); sm = skin_mask(im, 256); c = sm.copy()
+            c[:int(.30 * 256)] = 0; c[int(.80 * 256):] = 0; c[:, :int(.30 * 256)] = 0; c[:, int(.70 * 256):] = 0
+            if c.sum() > 50: t6.append(wmean(lab(im), c))
+        target = np.median(np.array(t6), axis=0); print("06 전체 중앙 피부색 Lab", target.round(1), f"({len(t6)}장)")
     rep = [["name", "size", "04_landmark_quality", "face_L", "face_a", "face_b", "tone_dL", "tone_da", "tone_db"]]
     for n, S, base, img4, out, fm, q in res:
         t, d = tone(out, target, a.tone_l, a.tone_c, a.max_l, a.max_c, S)
