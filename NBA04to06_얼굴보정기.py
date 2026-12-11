@@ -14,6 +14,21 @@ import numpy as np
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
+NEEDED = ["NBA04to06_얼굴이식_시험.py", "NBA06_얼굴_BMP를_FSH로.py", "fsh일괄추출.py"]
+def _fail(msg):
+    print(msg)
+    try:
+        import tkinter as _tk; from tkinter import messagebox as _mb
+        r = _tk.Tk(); r.withdraw(); _mb.showerror("얼굴 보정기 - 실행 못 함", msg); r.destroy()
+    except Exception: pass
+    try: input("엔터를 누르면 닫힙니다...")
+    except Exception: pass
+    sys.exit(1)
+_miss = [f for f in NEEDED if not (HERE / f).exists()]
+if _miss: _fail("같은 폴더에 아래 파일이 없습니다:\n  " + "\n  ".join(_miss) + "\n\n폴더: " + str(HERE))
+for _m in ("numpy", "cv2", "PIL"):
+    try: __import__(_m)
+    except Exception as _e: _fail(f"파이썬 모듈 '{_m}' 를 불러오지 못했습니다: {_e}\n(opencv-python, numpy, pillow 설치 필요)")
 def _load(fname, modname):
     spec = importlib.util.spec_from_file_location(modname, HERE / fname); m = importlib.util.module_from_spec(spec)
     sys.modules[modname] = m; spec.loader.exec_module(m); return m
