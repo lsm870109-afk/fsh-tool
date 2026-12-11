@@ -11,7 +11,7 @@ import os, sys, csv, glob, argparse
 import numpy as np, cv2
 from PIL import Image
 
-STD06 = dict(le=(0.373, 0.398), re=(0.622, 0.398), mo=(0.496, 0.606))   # 06 측정 평균 (이미지 크기 대비)
+STD06 = dict(le=(0.373, 0.398), re=(0.622, 0.398), mo=(0.496, 0.606), nose=(0.497, 0.535))   # 06 측정 평균 (이미지 크기 대비)
 FOREHEAD_Y0, FOREHEAD_Y1 = 0.29, 0.33   # 이 구간에서 06 이마 → 04 얼굴로 전환 (이미지 높이 대비)
 STRIP_Y = 0.875      # 이 아래는 눈·입술·이빨 조각 줄이라 색을 건드리지 않음
 
@@ -31,23 +31,25 @@ def skin_mask(img, S):
 def wmean(l, w):
     w = w[..., None]; return (l * w).sum((0, 1)) / (w.sum() + 1e-6)
 
-EX_DEFAULT = dict(eye_gap=0.0, eye_dy=0.0, eye_k=1.0, mo_dx=0.0, mo_dy=0.0, mo_k=1.0, fore_dy=0.0, mask_w=1.0)
-EX_COLS = {"눈간격": "eye_gap", "눈높이": "eye_dy", "눈크기": "eye_k", "입가로": "mo_dx", "입세로": "mo_dy", "입크기": "mo_k", "이마높이": "fore_dy", "얼굴폭": "mask_w"}
+EX_DEFAULT = dict(eye_gap=0.0, eye_dy=0.0, eye_k=1.0, eye_ky=None, nose_dy=0.0, mo_dx=0.0, mo_dy=0.0, mo_k=1.0, fore_dy=0.0, mask_w=1.0)
+EX_COLS = {"눈간격": "eye_gap", "눈높이": "eye_dy", "눈크기": "eye_k", "눈세로크기": "eye_ky", "코끝높이": "nose_dy", "입가로": "mo_dx", "입세로": "mo_dy", "입크기": "mo_k", "이마높이": "fore_dy", "얼굴폭": "mask_w"}
 
 def local_warp(w, S, ex):
     """눈·입 부분만 따로 옮기고 키우는 국소 변형(가우시안 가중). 위치 단위는 256 기준 px, 크기는 배율.
     눈간격 +: 두 눈이 서로 멀어짐 / 눈높이 +: 아래로 / 입세로 +: 아래로 / 입가로 +: 오른쪽"""
     e = dict(EX_DEFAULT); e.update(ex or {}); u = S / 256.0
-    if all(abs(e[k] - EX_DEFAULT[k]) < 1e-9 for k in ("eye_gap", "eye_dy", "eye_k", "mo_dx", "mo_dy", "mo_k")): return w
+    kx = e["eye_k"]; ky = kx if e["eye_ky"] is None else e["eye_ky"]
+    if all(abs(e[k] - EX_DEFAULT[k]) < 1e-9 for k in ("eye_gap", "eye_dy", "eye_k", "nose_dy", "mo_dx", "mo_dy", "mo_k")) and abs(ky - 1.0) < 1e-9: return w
     yy, xx = np.mgrid[0:S, 0:S].astype(np.float32); sx, sy = xx.copy(), yy.copy()
-    feats = [(STD06["le"], (-e["eye_gap"] / 2 * u, e["eye_dy"] * u), e["eye_k"], (.060 * S, .045 * S)),
-             (STD06["re"], (e["eye_gap"] / 2 * u, e["eye_dy"] * u), e["eye_k"], (.060 * S, .045 * S)),
-             (STD06["mo"], (e["mo_dx"] * u, e["mo_dy"] * u), e["mo_k"], (.100 * S, .055 * S))]
-    for (cx, cy), (dx, dy), k, (gx, gy) in feats:
+    feats = [(STD06["le"], (-e["eye_gap"] / 2 * u, e["eye_dy"] * u), (kx, ky), (.060 * S, .045 * S)),
+             (STD06["re"], (e["eye_gap"] / 2 * u, e["eye_dy"] * u), (kx, ky), (.060 * S, .045 * S)),
+             (STD06["nose"], (0.0, e["nose_dy"] * u), (1.0, 1.0), (.050 * S, .028 * S)),
+             (STD06["mo"], (e["mo_dx"] * u, e["mo_dy"] * u), (e["mo_k"], e["mo_k"]), (.100 * S, .055 * S))]
+    for (cx, cy), (dx, dy), (k1, k2), (gx, gy) in feats:
         cx, cy = cx * S, cy * S
         g = np.exp(-(((xx - cx) / gx) ** 2 + ((yy - cy) / gy) ** 2) / 2).astype(np.float32)
-        z = (k - 1) * g / (1 + (k - 1) * g)
-        sx -= (xx - cx) * z + dx * g; sy -= (yy - cy) * z + dy * g
+        z1 = (k1 - 1) * g / (1 + (k1 - 1) * g); z2 = (k2 - 1) * g / (1 + (k2 - 1) * g)
+        sx -= (xx - cx) * z1 + dx * g; sy -= (yy - cy) * z2 + dy * g
     return cv2.remap(w, sx, sy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
 
 def face_mask(S, wscale=1.0):
