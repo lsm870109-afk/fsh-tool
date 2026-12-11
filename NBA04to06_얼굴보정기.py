@@ -165,7 +165,7 @@ def run_gui():
 
     class App:
         def __init__(s, root):
-            s.root = root; root.title("NBA 04→06 얼굴 보정기"); root.geometry("1380x860")
+            s.root = root; root.title("NBA 04→06 얼굴 보정기"); root.geometry("1340x760")
             s.eng = None; s.sel = None; s.page = 0; s.q = queue.Queue(); s.busy = False; s.imgs = []; s.cfg_path = HERE / "얼굴보정기_설정.json"
             s.v = {k: tk.StringVar() for k in ("d04", "d06", "out")}; s.fshdir = None
             cfg = {}
@@ -191,6 +191,7 @@ def run_gui():
             ttk.Button(bar, text="보정표 저장", command=s.save_table).pack(side="right", padx=2)
             ttk.Button(bar, text="fsh 만들기", command=s.do_fsh).pack(side="right", padx=2)
             ttk.Button(bar, text="전체 BMP 만들기", command=s.do_bmp).pack(side="right", padx=2)
+            ttk.Label(s.root, textvariable=s.status, foreground="#0050c0", font=("", 10, "bold"), wraplength=1300, justify="left").pack(fill="x", padx=8, pady=3)
             main = ttk.Frame(s.root); main.pack(fill="both", expand=True, padx=8, pady=4)
             left = ttk.Frame(main); left.pack(side="left")
             s.cv = tk.Canvas(left, width=COLS * CELL, height=ROWS * (CELL + LAB), bg="#222"); s.cv.pack()
@@ -210,24 +211,28 @@ def run_gui():
                 sp.bind("<Return>", lambda e: s.spin_changed())
             ttk.Button(ctl, text="이 선수 초기화(0)", command=s.reset_sel).grid(row=2, column=0, columnspan=3, pady=6, sticky="w")
             ttk.Label(right, text="방향키 1px (Shift 5px) · +/- 크기 0.01 (Shift 0.05) · 0 초기화 · PageUp/Down 페이지", foreground="#555").pack(anchor="w")
-            ttk.Label(s.root, textvariable=s.status).pack(fill="x", padx=8, pady=2)
 
         def pick(s, k, kind):
             p = filedialog.askdirectory() if kind == "dir" else (filedialog.askopenfilename(filetypes=[("CSV", "*.csv"), ("모두", "*.*")]) if kind == "file" else filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")]))
             if p: s.v[k].set(p)
 
         def load(s):
+            s.status.set("불러오기 시작...")
             v = {k: s.v[k].get().strip() for k in s.v}
             if not all(v.values()): return messagebox.showwarning("확인", "04 폴더, 06 폴더, 작업 폴더 3개를 지정하세요.")
-            if s.busy: return
+            if s.busy: return messagebox.showinfo("작업 중", "아직 이전 작업이 진행 중입니다. 위 파란 글씨의 진행 상황을 보세요.")
             s.busy = True; s.status.set("준비 중... (처음엔 04 측정과 06 fsh 풀기 때문에 1~2분 걸릴 수 있어요)")
             gs, ref = float(s.vglob.get()), s.vref.get()
             def run():
                 try:
                     csvp, d06, fsh, table = prepare(v["d04"], v["d06"], v["out"], lambda m: s.q.put(("p", m)))
-                    eng = Engine(v["d04"], d06, csvp, table, scale_all=gs, refine=ref); eng.target()
+                    eng = Engine(v["d04"], d06, csvp, table, scale_all=gs, refine=ref)
+                    if not eng.names:
+                        raise ValueError(f"04와 06에서 이름이 같은 쌍을 못 찾았습니다.\n04 이미지 {len(eng.f4)}장(예: {list(eng.f4)[:3]}), 06 머리 BMP {len(eng.f6)}장(예: {list(eng.f6)[:3]}), 측정 CSV {len(eng.rows)}행.\n04 파일명은 '이름_bhed_...bmp', 06은 '이름_texture0_head_...bmp' 형태여야 합니다.")
+                    eng.target()
                     s.q.put(("loaded", (eng, fsh, v)))
-                except Exception as e: s.q.put(("err", str(e)))
+                except Exception as e:
+                    import traceback; traceback.print_exc(); s.q.put(("err", f"{type(e).__name__}: {e}"))
             threading.Thread(target=run, daemon=True).start()
 
         def after_load(s, eng, fsh, v):
@@ -332,7 +337,9 @@ def run_gui():
                     k, m = s.q.get_nowait()
                     if k == "p": s.status.set("작업 중 " + m)
                     elif k == "loaded": s.busy = False; s.after_load(*m)
-                    else: s.busy = False; s.status.set(m if k == "done" else "오류: " + m)
+                    else:
+                        s.busy = False; s.status.set(m if k == "done" else "오류: " + m)
+                        if k == "err": messagebox.showerror("오류", m)
             except queue.Empty: pass
             s.root.after(150, s._poll)
 
