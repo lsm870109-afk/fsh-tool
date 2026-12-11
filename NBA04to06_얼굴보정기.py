@@ -3,7 +3,9 @@
 NBA 04 → 06 얼굴 이식 보정기 (그리드 화면)
 - 이식 결과를 그리드로 보고, 선수를 클릭해 크기·위치를 방향키로 고친다. 고친 값은 보정표 CSV에 저장된다.
 - 키: 방향키 = 1px 이동(Shift = 5px), + / - = 크기 0.01 (Shift = 0.05), 0 = 이 선수 보정 지우기, PageUp/PageDown = 페이지
-- 버튼: 보정표 저장 / 전체 BMP 만들기 / fsh 만들기(원본 06 fsh 폴더 지정 시)
+- 입력은 폴더 3개: 04 BMP 폴더 / 06 폴더(원본 fsh 또는 머리 BMP) / 작업·저장 폴더. 04 눈코입 측정(CSV), 06 fsh 풀기, 보정표는 자동.
+  작업폴더에 04_측정결과_REV2.csv, 보정표.csv, _06머리/, BMP/, fsh/ 가 생긴다.
+- 버튼: 보정표 저장 / 전체 BMP 만들기 / fsh 만들기(06 폴더가 fsh일 때)
 - 보정표 형식(명령줄 NBA04to06_얼굴이식_시험.py --adjust 와 같음): 이름,크기,가로,세로  (가로·세로는 256 기준 px, 오른쪽·아래가 +)
 - 합성 엔진은 NBA04to06_얼굴이식_시험.py, fsh 저장은 NBA06_얼굴_BMP를_FSH로.py 를 그대로 쓴다(같은 폴더에 두기).
 Windows 10 / 파이썬 3 / tkinter, Pillow, numpy, OpenCV 만 사용.
@@ -14,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-NEEDED = ["NBA04to06_얼굴이식_시험.py", "NBA06_얼굴_BMP를_FSH로.py", "fsh일괄추출.py"]
+NEEDED = ["NBA04to06_얼굴이식_시험.py", "NBA06_얼굴_BMP를_FSH로.py", "NBA06_얼굴_눈코입_자동측정_REV2.py", "fsh일괄추출.py"]
 def _fail(msg):
     print(msg)
     try:
@@ -35,6 +37,43 @@ def _load(fname, modname):
 T = _load("NBA04to06_얼굴이식_시험.py", "face_transfer")
 
 DEFAULTS = dict(detail=0.8, tone_l=0.5, tone_c=0.5, max_l=18.0, max_c=9.0, refine=True, scale_all=1.12)
+
+def prepare(d04, d06, work, cb=None):
+    """폴더 3개만 받아 나머지를 자동으로 준비한다.
+    - 04 측정 CSV: 작업폴더/04_측정결과_REV2.csv (없을 때만 REV2 측정기로 자동 측정. 다시 측정하려면 이 파일을 지운다)
+    - 06: 폴더에 .fsh 가 있으면 머리 텍스처를 작업폴더/_06머리/ 로 자동 추출(이미 있으면 재사용). BMP 폴더도 그대로 쓸 수 있다.
+    반환: (csv경로, 06 머리 BMP 폴더, fsh 폴더 또는 None, 보정표 경로)"""
+    os.makedirs(work, exist_ok=True); say = cb or (lambda m: None)
+    csvp = os.path.join(work, "04_측정결과_REV2.csv")
+    if not os.path.exists(csvp):
+        R = _load("NBA06_얼굴_눈코입_자동측정_REV2.py", "face_measure")
+        files = [os.path.join(d04, f) for f in sorted(os.listdir(d04)) if f.lower().endswith(R.IMAGE_EXTS)]
+        if not files: raise ValueError("04 폴더에 이미지가 없습니다: " + d04)
+        casc = (R.load_cascade("haarcascade_frontalface_default.xml"), R.load_cascade("haarcascade_eye_tree_eyeglasses.xml"),
+                R.load_cascade("haarcascade_mcs_nose.xml"), R.load_cascade("haarcascade_smile.xml"))
+        res = []
+        for i, f in enumerate(files):
+            say(f"04 눈·코·입 측정 {i + 1}/{len(files)}"); res += R.analyze_folder(d04, files=[f], cascades=casc)
+        R.write_csv(csvp + ".tmp", res); os.replace(csvp + ".tmp", csvp)
+    fshs = sorted(glob.glob(os.path.join(d06, "*.fsh")) + glob.glob(os.path.join(d06, "*.FSH")))
+    if not fshs:
+        fshs = sorted(glob.glob(os.path.join(d06, "**", "*.fsh"), recursive=True))
+    if fshs:
+        X = _load("fsh일괄추출.py", "fsh_extract"); cache = os.path.join(work, "_06머리"); os.makedirs(cache, exist_ok=True)
+        have = {f.split("_texture0")[0].lower() for f in os.listdir(cache) if "_texture0" in f}
+        for i, f in enumerate(fshs):
+            stem = Path(f).stem
+            if stem.lower() in have: continue
+            say(f"06 fsh 풀기 {i + 1}/{len(fshs)} {stem}")
+            tmp = Path(cache) / "_tmp"; tmp.mkdir(exist_ok=True)
+            try:
+                X.parse_shpf_to_bmps(open(f, "rb").read(), stem, tmp)
+                for b in tmp.glob("*.bmp"):
+                    if "head" in b.name.lower(): os.replace(b, Path(cache) / b.name)
+            except Exception: pass
+            for b in tmp.glob("*"): b.unlink()
+        return csvp, cache, os.path.dirname(fshs[0]) if len({os.path.dirname(x) for x in fshs}) == 1 else d06, os.path.join(work, "보정표.csv")
+    return csvp, d06, None, os.path.join(work, "보정표.csv")
 
 class Engine:
     """화면 없이도 쓰는 계산부: 선수별 합성·톤 조정·보정표·저장."""
@@ -128,7 +167,7 @@ def run_gui():
         def __init__(s, root):
             s.root = root; root.title("NBA 04→06 얼굴 보정기"); root.geometry("1380x860")
             s.eng = None; s.sel = None; s.page = 0; s.q = queue.Queue(); s.busy = False; s.imgs = []; s.cfg_path = HERE / "얼굴보정기_설정.json"
-            s.v = {k: tk.StringVar() for k in ("d04", "d06", "csv", "table", "out", "fsh")}
+            s.v = {k: tk.StringVar() for k in ("d04", "d06", "out")}; s.fshdir = None
             cfg = {}
             try: cfg = json.load(open(s.cfg_path, encoding="utf-8"))
             except Exception: pass
@@ -140,12 +179,11 @@ def run_gui():
 
         def _ui(s):
             top = ttk.Frame(s.root); top.pack(fill="x", padx=8, pady=4)
-            rows = [("04 BMP 폴더", "d04", "dir"), ("06 머리 BMP 폴더", "d06", "dir"), ("04 측정결과 CSV(REV2)", "csv", "file"),
-                    ("보정표 CSV (없으면 새로)", "table", "save"), ("저장 폴더", "out", "dir"), ("06 원본 fsh 폴더(선택)", "fsh", "dir")]
+            rows = [("04 BMP 폴더", "d04", "dir"), ("06 폴더 (fsh 또는 머리 BMP)", "d06", "dir"), ("작업·저장 폴더 (CSV·보정표·결과가 여기에)", "out", "dir")]
             for i, (lab, k, kind) in enumerate(rows):
-                ttk.Label(top, text=lab, width=22).grid(row=i // 2, column=(i % 2) * 3, sticky="w")
-                ttk.Entry(top, textvariable=s.v[k], width=42).grid(row=i // 2, column=(i % 2) * 3 + 1)
-                ttk.Button(top, text="…", width=3, command=lambda k=k, kind=kind: s.pick(k, kind)).grid(row=i // 2, column=(i % 2) * 3 + 2, padx=(2, 12))
+                ttk.Label(top, text=lab, width=36).grid(row=i, column=0, sticky="w")
+                ttk.Entry(top, textvariable=s.v[k], width=70).grid(row=i, column=1)
+                ttk.Button(top, text="…", width=3, command=lambda k=k, kind=kind: s.pick(k, kind)).grid(row=i, column=2, padx=(2, 12))
             bar = ttk.Frame(s.root); bar.pack(fill="x", padx=8)
             ttk.Button(bar, text="불러오기", command=s.load).pack(side="left")
             ttk.Label(bar, text="  전체 크기").pack(side="left"); ttk.Spinbox(bar, from_=0.8, to=1.4, increment=0.01, width=6, textvariable=s.vglob, command=s.glob_changed).pack(side="left")
@@ -180,13 +218,24 @@ def run_gui():
 
         def load(s):
             v = {k: s.v[k].get().strip() for k in s.v}
-            if not (v["d04"] and v["d06"] and v["csv"]): return messagebox.showwarning("확인", "04 BMP 폴더, 06 머리 BMP 폴더, 04 측정 CSV를 지정하세요.")
-            try:
-                s.eng = Engine(v["d04"], v["d06"], v["csv"], v["table"] or None, scale_all=float(s.vglob.get()), refine=s.vref.get())
-            except Exception as e: return messagebox.showerror("불러오기 실패", str(e))
-            json.dump(v, open(s.cfg_path, "w", encoding="utf-8"), ensure_ascii=False)
-            s.sel = s.eng.names[0] if s.eng.names else None; s.page = 0; s.draw(); s.show()
-            s.status.set(f"{len(s.eng.names)}명 (이름 같은 04·06 쌍). 칸을 클릭해 고르세요.")
+            if not all(v.values()): return messagebox.showwarning("확인", "04 폴더, 06 폴더, 작업 폴더 3개를 지정하세요.")
+            if s.busy: return
+            s.busy = True; s.status.set("준비 중... (처음엔 04 측정과 06 fsh 풀기 때문에 1~2분 걸릴 수 있어요)")
+            gs, ref = float(s.vglob.get()), s.vref.get()
+            def run():
+                try:
+                    csvp, d06, fsh, table = prepare(v["d04"], v["d06"], v["out"], lambda m: s.q.put(("p", m)))
+                    eng = Engine(v["d04"], d06, csvp, table, scale_all=gs, refine=ref); eng.target()
+                    s.q.put(("loaded", (eng, fsh, v)))
+                except Exception as e: s.q.put(("err", str(e)))
+            threading.Thread(target=run, daemon=True).start()
+
+        def after_load(s, eng, fsh, v):
+            s.eng, s.fshdir = eng, fsh
+            try: json.dump(v, open(s.cfg_path, "w", encoding="utf-8"), ensure_ascii=False)
+            except Exception: pass
+            s.sel = eng.names[0] if eng.names else None; s.page = 0; s.draw(); s.show()
+            s.status.set(f"{len(eng.names)}명 (이름 같은 04·06 쌍)." + (" fsh 만들기 가능." if fsh else " (06이 BMP 폴더라 fsh 만들기는 못 씁니다.)") + " 칸을 클릭해 고르세요.")
 
         def glob_changed(s):
             if not s.eng: return
@@ -254,10 +303,6 @@ def run_gui():
 
         def save_table(s):
             if not s.eng: return
-            if not s.eng.table:
-                p = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV", "*.csv")])
-                if not p: return
-                s.eng.table = p; s.v["table"].set(p)
             s.eng.save_table(); s.status.set("보정표 저장: " + s.eng.table)
 
         def _job(s, fn):
@@ -269,15 +314,16 @@ def run_gui():
             threading.Thread(target=run, daemon=True).start()
 
         def do_bmp(s):
-            if not (s.eng and s.v["out"].get().strip()): return messagebox.showwarning("확인", "불러온 뒤 저장 폴더를 지정하세요.")
-            out = s.v["out"].get().strip(); s._job(lambda cb: f"BMP {len(s.eng.export_bmp(out, cb=cb))}장 저장: {out}")
+            if not s.eng: return messagebox.showwarning("확인", "먼저 불러오기를 하세요.")
+            out = os.path.join(s.v["out"].get().strip(), "BMP"); s._job(lambda cb: f"BMP {len(s.eng.export_bmp(out, cb=cb))}장 저장: {out}")
 
         def do_fsh(s):
-            if not (s.eng and s.v["out"].get().strip() and s.v["fsh"].get().strip()): return messagebox.showwarning("확인", "저장 폴더와 06 원본 fsh 폴더를 지정하세요.")
-            out, fs = s.v["out"].get().strip(), s.v["fsh"].get().strip()
+            if not s.eng: return messagebox.showwarning("확인", "먼저 불러오기를 하세요.")
+            if not s.fshdir: return messagebox.showwarning("확인", "06 폴더가 BMP 폴더라서 fsh를 못 만듭니다. 06 폴더에 원본 fsh가 있어야 합니다.")
+            base, fs = s.v["out"].get().strip(), s.fshdir; bm, fo = os.path.join(base, "BMP"), os.path.join(base, "fsh")
             def job(cb):
-                s.eng.export_bmp(out); ok, fail = s.eng.export_fsh(fs, out, os.path.join(out, "fsh"), cb=cb)
-                return f"fsh {ok}개 저장: {os.path.join(out, 'fsh')}" + (f" / 실패 {len(fail)}: {fail[:3]}" if fail else "")
+                s.eng.export_bmp(bm); ok, fail = s.eng.export_fsh(fs, bm, fo, cb=cb)
+                return f"fsh {ok}개 저장: {fo}" + (f" / 실패 {len(fail)}: {fail[:3]}" if fail else "")
             s._job(job)
 
         def _poll(s):
@@ -285,6 +331,7 @@ def run_gui():
                 while True:
                     k, m = s.q.get_nowait()
                     if k == "p": s.status.set("작업 중 " + m)
+                    elif k == "loaded": s.busy = False; s.after_load(*m)
                     else: s.busy = False; s.status.set(m if k == "done" else "오류: " + m)
             except queue.Empty: pass
             s.root.after(150, s._poll)
