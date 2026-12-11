@@ -4,11 +4,11 @@ NBA 04 → 06 얼굴 이식 보정기 (그리드 화면)
 - 이식 결과를 그리드로 보고, 선수를 클릭해 크기·위치를 방향키로 고친다. 고친 값은 보정표 CSV에 저장된다.
 - 그리드는 06 선수 기준. 04와 이름이 같으면 자동으로 짝, 아니면 오른쪽 '04 짝'에서 직접 지정(없는 선수는 06 원본이 어둡게 보임).
 - 키: 방향키 = 얼굴 전체 1px 이동(Shift = 5px), + / - = 크기 0.01 (Shift = 0.05), 0 = 이 선수 보정 지우기, PageUp/PageDown = 페이지
-- 눈(간격·높이·크기), 입(가로·세로·크기), 이마높이, 얼굴폭(합성 범위의 가로폭)은 숫자칸으로 조절. 기준선은 06 눈·입 높이.
+- 가로크기·세로크기는 따로 조절(세로를 건드리지 않으면 가로를 따라감, +/- 키는 둘 다). 눈(간격·높이·크기), 입(가로·세로·크기), 이마높이, 얼굴폭(합성 범위의 가로폭)은 숫자칸으로 조절. 기준선은 06 눈·입 높이.
 - 입력은 폴더 3개: 04 BMP 폴더 / 06 폴더(원본 fsh 또는 머리 BMP) / 작업·저장 폴더. 04 눈코입 측정(CSV), 06 fsh 풀기, 보정표는 자동.
   작업폴더에 04_측정결과_REV2.csv, 보정표.csv, _06머리/, BMP/, fsh/ 가 생긴다.
 - 버튼: 보정표 저장 / 전체 BMP 만들기 / fsh 만들기(06 폴더가 fsh일 때)
-- 보정표 열: 이름,크기,가로,세로,눈간격,눈높이,눈크기,입가로,입세로,입크기,이마높이,얼굴폭,04짝 (위치 단위는 256 기준 px, 오른쪽·아래가 +, 크기류는 배율). 04짝 열만 이 화면 전용이고, 나머지는 명령줄 --adjust 와 같다.
+- 보정표 열: 이름,크기,세로크기,가로,세로,눈간격,눈높이,눈크기,입가로,입세로,입크기,이마높이,얼굴폭,04짝 (위치 단위는 256 기준 px, 오른쪽·아래가 +, 크기류는 배율). 04짝 열만 이 화면 전용이고, 나머지는 명령줄 --adjust 와 같다.
 - 합성 엔진은 NBA04to06_얼굴이식_시험.py, fsh 저장은 NBA06_얼굴_BMP를_FSH로.py 를 그대로 쓴다(같은 폴더에 두기).
 Windows 10 / 파이썬 3 / tkinter, Pillow, numpy, OpenCV 만 사용.
 """
@@ -77,12 +77,12 @@ def prepare(d04, d06, work, cb=None):
         return csvp, cache, os.path.dirname(fshs[0]) if len({os.path.dirname(x) for x in fshs}) == 1 else d06, os.path.join(work, "보정표.csv")
     return csvp, d06, None, os.path.join(work, "보정표.csv")
 
-PARAMS = [("sc", "크기", 0.7, 1.6, 0.01, None), ("dx", "가로px", -40, 40, 1, 0.0), ("dy", "세로px", -40, 40, 1, 0.0),
+PARAMS = [("sc", "가로크기", 0.7, 1.6, 0.01, None), ("scy", "세로크기", 0.7, 1.6, 0.01, None), ("dx", "가로px", -40, 40, 1, 0.0), ("dy", "세로px", -40, 40, 1, 0.0),
           ("eye_gap", "눈간격", -20, 20, 1, 0.0), ("eye_dy", "눈높이", -20, 20, 1, 0.0), ("eye_k", "눈크기", 0.6, 1.8, 0.02, 1.0),
           ("mo_dx", "입가로", -20, 20, 1, 0.0), ("mo_dy", "입세로", -20, 20, 1, 0.0), ("mo_k", "입크기", 0.6, 1.8, 0.02, 1.0),
           ("fore_dy", "이마높이", -30, 30, 1, 0.0), ("mask_w", "얼굴폭", 0.8, 1.3, 0.02, 1.0)]
-TABLE_COLS = ["이름", "크기", "가로", "세로", "눈간격", "눈높이", "눈크기", "입가로", "입세로", "입크기", "이마높이", "얼굴폭", "04짝"]
-KEYS = ["sc", "dx", "dy", "eye_gap", "eye_dy", "eye_k", "mo_dx", "mo_dy", "mo_k", "fore_dy", "mask_w"]
+TABLE_COLS = ["이름", "크기", "세로크기", "가로", "세로", "눈간격", "눈높이", "눈크기", "입가로", "입세로", "입크기", "이마높이", "얼굴폭", "04짝"]
+KEYS = ["sc", "scy", "dx", "dy", "eye_gap", "eye_dy", "eye_k", "mo_dx", "mo_dy", "mo_k", "fore_dy", "mask_w"]
 
 def lev(a, b):
     import difflib; return 1 - difflib.SequenceMatcher(None, a, b).ratio()
@@ -106,7 +106,7 @@ class Engine:
             k = (r.get("이름") or "").strip().lower()
             if not k or k not in self.f6: continue
             a = self.default()
-            for col, key in zip(TABLE_COLS[1:12], KEYS):
+            for col, key in zip(TABLE_COLS[1:-1], KEYS):
                 if (r.get(col) or "").strip():
                     try: a[key] = float(r[col])
                     except ValueError: pass
@@ -115,7 +115,7 @@ class Engine:
             self.adj[k] = a
 
     def default(self):
-        d = {k: dv for k, _, _, _, _, dv in PARAMS}; d["sc"] = self.o["scale_all"]; return d
+        d = {k: dv for k, _, _, _, _, dv in PARAMS}; d["sc"] = self.o["scale_all"]; d["scy"] = None; return d
 
     def save_table(self, path=None):
         path = path or self.table
@@ -124,13 +124,17 @@ class Engine:
             for k in self.names:
                 a = self.get(k); auto = k if k in self.f4 and k in self.rows else None
                 if not self.edited(k) and self.pair[k] == auto: continue
-                w.writerow([k] + [f"{a[x]:.3f}" if x in ("sc", "eye_k", "mo_k", "mask_w") else f"{a[x]:g}" for x in KEYS] + [self.pair[k] or "-"])
+                w.writerow([k] + [("" if a[x] is None else (f"{a[x]:.3f}" if x in ("sc", "scy", "eye_k", "mo_k", "mask_w") else f"{a[x]:g}")) for x in KEYS] + [self.pair[k] or "-"])
 
     def get(self, n): d = self.default(); d.update(self.adj.get(n, {})); return d
     def edited(self, n):
-        a, d = self.get(n), self.default(); return any(abs(a[k] - d[k]) > 1e-9 for k in KEYS)
+        a, d = self.get(n), self.default()
+        if a["scy"] is not None and abs(a["scy"] - d["sc"]) > 1e-9: return True
+        return any(abs(a[k] - d[k]) > 1e-9 for k in KEYS if k != "scy")
     def set(self, n, **kw):
-        a = self.get(n); a.update({k: float(v) for k, v in kw.items()}); a["sc"] = round(a["sc"], 3); self.adj[n] = a; self.cache.pop(n, None)
+        a = self.get(n); a.update({k: (None if v is None else float(v)) for k, v in kw.items()}); a["sc"] = round(a["sc"], 3)
+        if a["scy"] is not None: a["scy"] = round(a["scy"], 3)
+        self.adj[n] = a; self.cache.pop(n, None)
     def set_pair(self, n, q): self.pair[n] = q; self.cache.pop(n, None)
     def reset(self, n): self.adj.pop(n, None); self.cache.pop(n, None)
     def set_global(self, **kw): self.o.update(kw); self.cache.clear(); self._target = None
@@ -160,7 +164,7 @@ class Engine:
         if n in self.cache: return self.cache[n]
         S, base = self.base06(n); img4 = T.load(self.f4[q], S); a = self.get(n); o = self.o
         ex = {k: a[k] for k in ("eye_gap", "eye_dy", "eye_k", "mo_dx", "mo_dy", "mo_k", "fore_dy", "mask_w")}
-        out, fm = T.compose(img4, base, self.rows[q], S, o["detail"], o["refine"], a["sc"], a["dx"], a["dy"], ex)
+        out, fm = T.compose(img4, base, self.rows[q], S, o["detail"], o["refine"], (a["sc"], a["sc"] if a["scy"] is None else a["scy"]), a["dx"], a["dy"], ex)
         t, _ = T.tone(out, self.target(), o["tone_l"], o["tone_c"], o["max_l"], o["max_c"], S)
         self.cache[n] = t; return t
 
@@ -237,7 +241,7 @@ def run_gui():
             ttk.Label(ctl, text="04 짝").grid(row=1, column=0, sticky="e"); s.cpair = ttk.Combobox(ctl, textvariable=s.vpair, width=24); s.cpair.grid(row=1, column=1, columnspan=3, sticky="w")
             s.cpair.bind("<<ComboboxSelected>>", lambda e: s.pair_changed()); s.cpair.bind("<Return>", lambda e: s.pair_changed())
             ttk.Checkbutton(ctl, text="기준선(06 눈·코·입 높이)", variable=s.vguide, command=s.show).grid(row=1, column=4, columnspan=4, sticky="w", padx=8)
-            groups = [("전체", ("sc", "dx", "dy")), ("눈", ("eye_gap", "eye_dy", "eye_k")), ("입", ("mo_dx", "mo_dy", "mo_k")), ("이마·폭", ("fore_dy", "mask_w"))]
+            groups = [("전체", ("sc", "scy", "dx", "dy")), ("눈", ("eye_gap", "eye_dy", "eye_k")), ("입", ("mo_dx", "mo_dy", "mo_k")), ("이마·폭", ("fore_dy", "mask_w"))]
             P = {k: (lab, a, b, inc) for k, lab, a, b, inc, _ in PARAMS}
             for gi, (gname, ks) in enumerate(groups):
                 ttk.Label(ctl, text=gname, font=("", 10, "bold")).grid(row=2 + gi, column=0, sticky="e", padx=(0, 6), pady=2)
@@ -312,7 +316,8 @@ def run_gui():
 
         def sync(s):
             a = s.eng.get(s.sel); s._sync = True
-            for k in KEYS: s.pv[k].set(f"{a[k]:.2f}" if k in ("sc", "eye_k", "mo_k", "mask_w") else f"{a[k]:g}")
+            a["scy"] = a["sc"] if a["scy"] is None else a["scy"]
+            for k in KEYS: s.pv[k].set(f"{a[k]:.2f}" if k in ("sc", "scy", "eye_k", "mo_k", "mask_w") else f"{a[k]:g}")
             s.cpair.configure(values=["(없음)"] + s.eng.candidates(s.sel)); s.vpair.set(s.eng.pair[s.sel] or "(없음)"); s._sync = False
 
         def guides(s, im):
@@ -337,15 +342,19 @@ def run_gui():
         def change(s, sc=None, dx=None, dy=None):
             if not (s.eng and s.sel): return
             a = s.eng.get(s.sel); kw = {}
-            if sc is not None: kw["sc"] = a["sc"] + sc
+            if sc is not None:
+                kw["sc"] = a["sc"] + sc
+                if a["scy"] is not None: kw["scy"] = a["scy"] + sc
             if dx is not None: kw["dx"] = a["dx"] + dx
             if dy is not None: kw["dy"] = a["dy"] + dy
             s.eng.set(s.sel, **kw); s._save_redraw()
 
         def spin_changed(s):
             if not (s.eng and s.sel) or s._sync: return
-            try: s.eng.set(s.sel, **{k: float(s.pv[k].get()) for k in KEYS})
+            try: vals = {k: float(s.pv[k].get()) for k in KEYS}
             except ValueError: return
+            if abs(vals["scy"] - vals["sc"]) < 1e-9: vals["scy"] = None        # 같으면 가로 크기를 따라가게 둠
+            s.eng.set(s.sel, **vals)
             s._save_redraw()
 
         def pair_changed(s):
