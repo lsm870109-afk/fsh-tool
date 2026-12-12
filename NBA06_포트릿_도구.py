@@ -231,7 +231,9 @@ def run_gui():
         try:
             st["sheet"] = Image.open(p); st["sheet_path"] = p; st["sheet"].load()
             w = st["sheet"].width
-            if w == st["sheet"].height and w == 1280: cols_v.set(5); rows_v.set(5)
+            h = st["sheet"].height
+            if w == h == 1280: cols_v.set(5); rows_v.set(5)
+            elif w % M.PIX == 0 and h % M.PIX == 0: cols_v.set(w // M.PIX); rows_v.set(h // M.PIX)   # 128 배수면 칸=128 로 자동 (예: 1024x768 → 8x6)
             rebuild()
         except Exception as e: err(e)
 
