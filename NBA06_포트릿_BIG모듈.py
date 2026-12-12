@@ -148,6 +148,8 @@ def to_portrait_rgba(im, size=PIX, fit="stretch"):
     """임의 이미지 → size×size RGBA. 알파는 미리 곱해서 줄인 뒤 되돌려, 가장자리에 검은/흰 테두리가 안 생기게 한다.
     fit: 'stretch'(정사각 칸 전체) | 'contain'(비율 유지, 빈곳 투명)"""
     im = im.convert("RGBA")
+    if im.size == (size, size):
+        return im                              # 이미 128x128이면 손대지 않는다(1:1, 압축/보정 없음)
     if fit == "contain":
         s = max(im.size); cv = Image.new("RGBA", (s, s), (255, 255, 255, 0))
         cv.paste(im, ((s - im.width) // 2, (s - im.height) // 2)); im = cv
