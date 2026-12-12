@@ -10,7 +10,7 @@ DETECT = (44, 78, 212, 148)       # 지울 글자를 찾는 범위 (옆 테두�
 FONTS = ["/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf", "C:/Windows/Fonts/arialbi.ttf"]
 CJK = ["/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc", "C:/Windows/Fonts/malgunbd.ttf", "C:/Windows/Fonts/msgothic.ttc"]
 
-def erase_name(rgb, box=DETECT, thr=46, grow=2, seed=1):
+def erase_name(rgb, box=DETECT, thr=46, grow=2, seed=1, edge_rule=True):
     """글자·윤곽을 찾아(큰 영역 중앙값과 다른 픽셀) 지운 뒤, 천의 잔 무늬(노이즈)를 다시 입힌다.
     박스 가장자리에 닿는 덩어리(= 옆 테두리선)는 글자가 아니므로 건드리지 않는다."""
     x0, y0, x1, y1 = box; out = rgb.copy()
@@ -25,7 +25,7 @@ def erase_name(rgb, box=DETECT, thr=46, grow=2, seed=1):
         m = lab == i
         if m.sum() < 8: continue
         ys, xs = np.where(m)
-        if xs.min() <= 0 or xs.max() >= sub.shape[1] - 1 or ys.min() <= 0 or ys.max() >= sub.shape[0] - 1: continue
+        if edge_rule and (xs.min() <= 0 or xs.max() >= sub.shape[1] - 1 or ys.min() <= 0 or ys.max() >= sub.shape[0] - 1): continue
         keep[m] = 1
     mk = np.zeros(rgb.shape[:2], np.uint8); mk[y0:y1, x0:x1] = keep * 255
     mk2 = cv2.dilate(mk, np.ones((5, 5), np.uint8), iterations=2)       # 글자 둘레 번짐(헤일로)까지 넉넉히 비우고
