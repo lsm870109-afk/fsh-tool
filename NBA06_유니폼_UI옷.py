@@ -50,6 +50,10 @@ def make_ui_big(big_bytes, new_cc, role, target, name_kind, name_arg, fill=None,
     rgb, _ = PK.recolor_rgb(rgb, target)
     e, _ = NM.erase_name(rgb, UI_DETECT, thr=UI_THR, grow=UI_GROW, edge_rule=False)
     e = _clean_sides(e)
+    # 팔 둘레의 흰 띠(테두리선)는 지우개가 건드리지 않았던 것으로 되돌린다
+    prot = np.zeros(rgb.shape[:2], bool); prot[60:160] = (rgb[60:160].min(2) > 200)
+    prot[:, 70:186] = False; prot[:, :40] = False; prot[:, 216:] = False
+    e[prot] = rgb[prot]
     if name_kind == "draw": e = NM.draw_name(e, name_arg, box=UI_BOX, fill=fill, outline=outline, ow=2)
     else: e = NM.paste_text(e, name_arg, box=UI_BOX, max_w=96, max_h=40)
     f = PK.write_bgra_rgb(f, JERSEY_TAG, e)
