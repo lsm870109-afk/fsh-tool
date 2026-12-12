@@ -19,6 +19,25 @@ UI_BOX = (72, 82, 186, 134)         # 256x256 옷에서 팀명이 들어갈 자�
 UI_DETECT = (68, 82, 190, 136)      # 기존 글자(Tsukubu)와 번짐을 찾는 사각형(옆 판넬은 밖)
 UI_THR, UI_GROW = 24, 3
 
+SIDE_STRIPS = ((66, 80, 100, 138), (164, 80, 198, 138))   # 글자 양옆 번짐(글로우) 자리
+def _clean_sides(rgb, thr=26, rounds=2):
+    """지운 뒤에도 양옆에 남은 옅은 번짐을, 글자 아래 깨끗한 천 색과 비교해 두 번 더 지운다."""
+    import cv2
+    out = rgb.copy()
+    base = np.median(rgb[142:170, 80:176].reshape(-1, 3).astype(np.float32), 0)
+    for _ in range(rounds):
+        mk = np.zeros(out.shape[:2], np.uint8)
+        for x0, y0, x1, y1 in SIDE_STRIPS:
+            dev = np.abs(out[y0:y1, x0:x1].astype(np.float32) - base).max(2)
+            mk[y0:y1, x0:x1] = (dev > thr).astype(np.uint8) * 255
+        mk = cv2.dilate(mk, np.ones((3, 3), np.uint8), iterations=2)
+        # 흰 테두리선 색이 끌려들어오지 않게, 깨끗한 천 평균색 + 약한 무늬로 채운다(가장자리는 부드럽게)
+        rng = np.random.default_rng(3)
+        fill = base[None, None, :] + rng.normal(0, 3, out.shape).astype(np.float32)
+        w = cv2.GaussianBlur(mk.astype(np.float32) / 255, (0, 0), 1.0)[..., None]
+        out = np.clip(out * (1 - w) + fill * w, 0, 255).astype(np.uint8)
+    return out
+
 def make_ui_big(big_bytes, new_cc, role, target, name_kind, name_arg, fill=None, outline=None):
     d, info = PM.parse_big(big_bytes)
     ents = info["entries"]; old = ents[0][0].rsplit(".", 1)[0]            # 예: bo_home
@@ -30,6 +49,7 @@ def make_ui_big(big_bytes, new_cc, role, target, name_kind, name_arg, fill=None,
     rgb = PK.read_rgb(f, JERSEY_TAG)
     rgb, _ = PK.recolor_rgb(rgb, target)
     e, _ = NM.erase_name(rgb, UI_DETECT, thr=UI_THR, grow=UI_GROW, edge_rule=False)
+    e = _clean_sides(e)
     if name_kind == "draw": e = NM.draw_name(e, name_arg, box=UI_BOX, fill=fill, outline=outline, ow=2)
     else: e = NM.paste_text(e, name_arg, box=UI_BOX, max_w=96, max_h=40)
     f = PK.write_bgra_rgb(f, JERSEY_TAG, e)
