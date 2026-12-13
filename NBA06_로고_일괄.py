@@ -148,7 +148,9 @@ def main(argv=None):
         code = tdir.name
         if len(code) != 2: print("건너뜀(폴더 이름이 2글자 팀 코드가 아님):", code); continue
         ball = tdir / "ball.png"; text = tdir / "text.png"
+        if code.lower() == "xx": print("건너뜀: xx 는 예시 폴더입니다. 폴더 이름을 팀 코드(예: cl)로 바꾸세요."); continue
         made, skipped = build_team(code, ball if ball.exists() else None, text if text.exists() else None, a.templates, Path(a.out) / code, a.pda)
+        if not made: print(code, "만든 파일이 없습니다. ball.png / text.png 가 있는지 확인:", "; ".join("%s(%s)" % x for x in skipped)); continue
         contact_sheet(made, Path(a.out) / code / ("미리보기_%s.png" % code))
         print(code, "만듦", len(made), "개", "| 건너뜀:", "; ".join("%s(%s)" % s for s in skipped) or "없음")
 
