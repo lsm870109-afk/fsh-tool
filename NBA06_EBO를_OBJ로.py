@@ -123,6 +123,10 @@ def convert(raw_ebo, stem, mtl_name=None, flip_v=True):
         for gi, (bufs, idx) in enumerate(data):
             if not bufs or len(idx) < 3: continue
             P = bufs[0][2].astype(np.float64)
+            f3n = [b for b in bufs if b[0] == 'Float3']
+            if len(f3n) == 1 and np.abs(np.linalg.norm(P, axis=1) - 1).max() < 1e-4:
+                # 점이 전부 길이 1 = 위치가 아니라 법선 방향 값. 실제 위치는 이 파일 안에 없음(런타임에 따로 계산되는 듯)
+                rep.append(((name or 'shape%02d' % ci) + '_위치없음(건너뜀)', len(P), 0, False, False, False)); continue
             if norm: P = (bb[0] + bb[1]) / 2 + P * (bb[1] - bb[0]) / 2
             f3 = [b for b in bufs if b[0] == 'Float3']; f2 = [b for b in bufs if b[0] == 'Float2']
             N = f3[1][2] if len(f3) >= 2 and abs(np.linalg.norm(f3[1][2], axis=1).mean() - 1) < 0.05 else None
