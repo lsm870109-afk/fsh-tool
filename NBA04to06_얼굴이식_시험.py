@@ -31,19 +31,26 @@ def skin_mask(img, S):
 def wmean(l, w):
     w = w[..., None]; return (l * w).sum((0, 1)) / (w.sum() + 1e-6)
 
-EX_DEFAULT = dict(eye_gap=0.0, eye_dy=0.0, eye_k=1.0, eye_ky=None, nose_dy=0.0, mo_dx=0.0, mo_dy=0.0, mo_k=1.0, fore_dy=0.0, mask_w=1.0)
-EX_COLS = {"눈간격": "eye_gap", "눈높이": "eye_dy", "눈크기": "eye_k", "눈세로크기": "eye_ky", "코끝높이": "nose_dy", "입가로": "mo_dx", "입세로": "mo_dy", "입크기": "mo_k", "이마높이": "fore_dy", "얼굴폭": "mask_w"}
+EX_DEFAULT = dict(eye_gap=0.0, eye_dy=0.0, eye_k=1.0, eye_ky=None, nose_dy=0.0, mo_dx=0.0, mo_dy=0.0, mo_k=1.0, fore_dy=0.0, mask_w=1.0,
+                  eyeL_dx=0.0, eyeL_dy=0.0, eyeL_k=1.0, eyeR_dx=0.0, eyeR_dy=0.0, eyeR_k=1.0, nose_w=0.0, noseL_w=0.0, noseR_w=0.0)
+WING_DX, WING_DY = 0.070, 0.0    # 콧볼 위치: 코끝(STD06['nose']) 에서 좌우로 이만큼(이미지 폭 대비), 세로는 코끝과 같은 높이
+EX_COLS = {"눈간격": "eye_gap", "눈높이": "eye_dy", "눈크기": "eye_k", "눈세로크기": "eye_ky", "코끝높이": "nose_dy", "입가로": "mo_dx", "입세로": "mo_dy", "입크기": "mo_k", "이마높이": "fore_dy", "얼굴폭": "mask_w",
+           "왼눈가로": "eyeL_dx", "왼눈높이": "eyeL_dy", "왼눈크기": "eyeL_k", "오른눈가로": "eyeR_dx", "오른눈높이": "eyeR_dy", "오른눈크기": "eyeR_k",
+           "콧볼너비": "nose_w", "왼콧볼": "noseL_w", "오른콧볼": "noseR_w"}
 
 def local_warp(w, S, ex):
     """눈·입 부분만 따로 옮기고 키우는 국소 변형(가우시안 가중). 위치 단위는 256 기준 px, 크기는 배율.
     눈간격 +: 두 눈이 서로 멀어짐 / 눈높이 +: 아래로 / 입세로 +: 아래로 / 입가로 +: 오른쪽"""
     e = dict(EX_DEFAULT); e.update(ex or {}); u = S / 256.0
     kx = e["eye_k"]; ky = kx if e["eye_ky"] is None else e["eye_ky"]
-    if all(abs(e[k] - EX_DEFAULT[k]) < 1e-9 for k in ("eye_gap", "eye_dy", "eye_k", "nose_dy", "mo_dx", "mo_dy", "mo_k")) and abs(ky - 1.0) < 1e-9: return w
+    if all(abs(e[k] - EX_DEFAULT[k]) < 1e-9 for k in ("eye_gap", "eye_dy", "eye_k", "nose_dy", "mo_dx", "mo_dy", "mo_k", "eyeL_dx", "eyeL_dy", "eyeL_k", "eyeR_dx", "eyeR_dy", "eyeR_k", "nose_w", "noseL_w", "noseR_w")) and abs(ky - 1.0) < 1e-9: return w
     yy, xx = np.mgrid[0:S, 0:S].astype(np.float32); sx, sy = xx.copy(), yy.copy()
-    feats = [(STD06["le"], (-e["eye_gap"] / 2 * u, e["eye_dy"] * u), (kx, ky), (.060 * S, .045 * S)),
-             (STD06["re"], (e["eye_gap"] / 2 * u, e["eye_dy"] * u), (kx, ky), (.060 * S, .045 * S)),
+    nx, ny = STD06["nose"]
+    feats = [(STD06["le"], ((-e["eye_gap"] / 2 + e["eyeL_dx"]) * u, (e["eye_dy"] + e["eyeL_dy"]) * u), (kx * e["eyeL_k"], ky * e["eyeL_k"]), (.060 * S, .045 * S)),
+             (STD06["re"], ((e["eye_gap"] / 2 + e["eyeR_dx"]) * u, (e["eye_dy"] + e["eyeR_dy"]) * u), (kx * e["eyeR_k"], ky * e["eyeR_k"]), (.060 * S, .045 * S)),
              (STD06["nose"], (0.0, e["nose_dy"] * u), (1.0, 1.0), (.050 * S, .028 * S)),
+             ((nx - WING_DX, ny + WING_DY), (-(e["nose_w"] + e["noseL_w"]) * u, 0.0), (1.0, 1.0), (.030 * S, .026 * S)),     # 왼쪽 콧볼만 바깥(왼쪽)으로
+             ((nx + WING_DX, ny + WING_DY), ((e["nose_w"] + e["noseR_w"]) * u, 0.0), (1.0, 1.0), (.030 * S, .026 * S)),     # 오른쪽 콧볼만 바깥(오른쪽)으로
              (STD06["mo"], (e["mo_dx"] * u, e["mo_dy"] * u), (e["mo_k"], e["mo_k"]), (.100 * S, .055 * S))]
     for (cx, cy), (dx, dy), (k1, k2), (gx, gy) in feats:
         cx, cy = cx * S, cy * S
