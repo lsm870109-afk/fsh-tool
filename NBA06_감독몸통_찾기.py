@@ -13,15 +13,34 @@
   결과는 화면과, 이 스크립트 옆의 '감독몸통_찾기_결과.txt' 에 저장된다.
   NBA06_EBO를_OBJ로.py 등 같은 폴더의 다른 모듈을 불러오므로 fsh-tool 폴더 안에서 실행할 것.
 """
-import sys, os, importlib.util
+import sys, os, importlib.util, traceback
 from pathlib import Path
-import numpy as np
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location('ebo_obj', HERE / 'NBA06_EBO를_OBJ로.py')
-M = importlib.util.module_from_spec(spec); spec.loader.exec_module(M)
-PK = M.PK
+
+
+def _pause():
+    try: input('\n엔터를 누르면 닫힙니다')
+    except Exception: pass
+
+
+def _fail(msg):
+    text = msg + '\n\n' + traceback.format_exc()
+    print(text)
+    try: (HERE / '감독몸통_찾기_오류.txt').write_text(text, encoding='utf-8')
+    except Exception: pass
+    _pause(); sys.exit(1)
+
+
+try:
+    import numpy as np
+    spec = importlib.util.spec_from_file_location('ebo_obj', HERE / 'NBA06_EBO를_OBJ로.py')
+    M = importlib.util.module_from_spec(spec); spec.loader.exec_module(M)
+    PK = M.PK
+except Exception:
+    _fail('시작하지 못했습니다. 같은 폴더에 NBA06_EBO를_OBJ로.py, NBA06_포트릿_BIG모듈.py, NBA06_유니폼_포장.py 가 같이 있는지, '
+          'numpy 가 설치되어 있는지 확인하세요. (아래는 오류 내용)')
 WANT_COUNTS = {909, 51, 735}
 WANT_NAMES = ('BaseCoach', 'headAShape', 'ReflectCoach')
 
@@ -81,11 +100,11 @@ def scan_file(path, out):
 
 def main():
     if len(sys.argv) > 1:
-        root = Path(sys.argv[1].strip('"'))
+        root = Path(' '.join(sys.argv[1:]).strip().strip('"'))
     else:
         root = Path(input('게임 폴더 경로를 입력(또는 폴더를 끌어다 놓고 엔터): ').strip().strip('"'))
     if not root.is_dir():
-        print('폴더가 아닙니다:', root); return
+        print('폴더가 아닙니다(폴더를 끌어다 놓으세요):', root); return
     out = []; n = 0
     for p in sorted(root.rglob('*')):
         if p.is_file() and p.suffix.lower() in ('.viv', '.big', '.ebo'):
@@ -102,8 +121,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except Exception as ex:
-        import traceback; traceback.print_exc(); print('오류:', ex)
-    if len(sys.argv) <= 1 or True:
-        try: input('\n엔터를 누르면 닫힙니다')
-        except Exception: pass
+    except Exception:
+        _fail('실행 중 오류가 났습니다. (아래는 오류 내용)')
+    _pause()
