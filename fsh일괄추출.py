@@ -190,7 +190,20 @@ def parse_shpi_to_bmps(fsh_data: bytes, stem: str, out_dir: Path):
         raise ValueError("SHPI 안에서 지원하는 DXT1(0x60)/DXT3(0x61) 이미지를 찾지 못했습니다.")
     return converted
 
+def _refpack_if_needed(data: bytes) -> bytes:
+    """EA RefPack(0x10 0xFB 시작)으로 압축된 fsh면 풀어서 돌려준다. 풀 수 없으면 원본 그대로."""
+    if len(data) > 4 and data[0] == 0x10 and data[1] == 0xFB:
+        try:
+            import importlib.util
+            p = Path(__file__).resolve().parent / "NBA06_포트릿_BIG모듈.py"
+            spec = importlib.util.spec_from_file_location("prt_big_x", p); mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+            return mod.refdec(data)
+        except Exception:
+            return data
+    return data
+
 def parse_shpf_to_bmps(fsh_data: bytes, stem: str, out_dir: Path):
+    fsh_data = _refpack_if_needed(fsh_data)
     if fsh_data[:4] == b"SHPI":
         return parse_shpi_to_bmps(fsh_data, stem, out_dir)
     if fsh_data[:4] != b"ShpF":
@@ -237,7 +250,7 @@ def parse_shpf_to_bmps(fsh_data: bytes, stem: str, out_dir: Path):
             level_sizes.append(((w+3)//4)*((h+3)//4)*(8 if fmt==96 else 16))
             w,h = max(1,w//2), max(1,h//2)
         total = sum(level_sizes)
-        if data_start < off or data_start > data_end or data_start+total != data_end:
+        if data_start < off or data_start > data_end or data_start+total > data_end:
             raise ValueError(f"압축 데이터 길이/위치 불일치: {e['tag']} (예상 {total}, 범위 {data_end-data_start})")
         pixels = decode_dxt_level(fsh_data[data_start:data_start+level_sizes[0]], width, height, fmt)
         filename = safe_name(f"{stem}_{e['tag']}_{width}x{height}.bmp")
